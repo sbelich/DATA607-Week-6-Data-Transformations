@@ -1,43 +1,332 @@
 ---
-title: "DATA607-Week-4-Data-structures-in-R"
+title: "DATA607 Week 6: Data Transformations"
 author: "Sergio Belich"
 date: "`r Sys.Date()`"
 output: html_document
 ---
 ```{r setup, include=FALSE}
-knitr::opts_chunk$set(echo = TRUE)
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
 library(tidyverse)
-options(width = 150)
+
+# Set global display options
+options(width = 200)                    # Wider console
+options(tibble.width = Inf)             # Show all columns
+options(tibble.print_max = 20)          # Show more rows
 ```
 
 ## Reading Untidy Data File
 
-### Step 1: Reading CSV file into 'data'
+### Step 1: Create a .CSV file that includes all of the information included in the dataset. (You may use your own dataset...)
 
-Find (or create) an example of an untidy dataset—for example, a “wide” table of descriptive data taken from an HTML page.  You should also describe some kind of analysis that might be performed on the data.  You should "not" tidy, transform, or analyze the data here ...
+Using CSV file created from Chapter 4: "SPS Project 4 Untidy Data.csv" which ONLY has the first 20 alphabetized stocks in the SP&500 index.
 
-```{r load-data, message=FALSE, warning=FALSE}
+### Step 2: Reading CSV file into 'data'
+
+Read the information from your .CSV file into R, and use tidyr and dplyr as needed to tidy and transform your data.  
+
+```{r load-csv-data, message=FALSE, warning=FALSE}
+# readr::read_csv() - Read CSV file
 data <- read_csv("SPS Project 4 Untidy Data.csv")
 ```
 
-### Step 2: Displaying 'data'
+Could 'not' find the Chapter 4 Discussion to perform the analysis requested; creating my own analysis untill then
 
-First 20 rows of SP500 stocks, <br>
-taken from finviz.com, created as custom list. [Free password needed]:
-```{r display-data}
-print(data, width = Inf)
+```{r display-data-structure}
+# Displaying 'data' structure
+glimpse(data)  # dplyr::glimpse()
 ```
 
-### Step 3: Displaying 'data' structure
-```{r}
-glimpse(data)
+```{r display-data-20rows}
+# Show first 20 rows of SP500 stocks
+head(data, 20)
 ```
 
-### Step 4: Explain why is data untidy
+## Identify Untidy Data Issues
 
-**1** The 'Index' column can have multiple values, <br>
-**2** The 'Industry' column has values that can be separated into sub-categories, <br>
-**3** The 'Dividends Growth...' and 'Performance...' columns:
-       A) Can have missing data, or data does not exist yet, and 
-       B) could be (separately) condensed into 1 column from 3 
-          (1 Year, 3 Years, and 5 Years) creating a taller table data set.
+The data is untidy for the following reasons:
+
+**1.** The 'Index' column can have multiple values (comma-separated indices like "DJIA, NDX, S&P 500")
+
+**2.** The 'Industry' column has values that can be separated into sub-categories (e.g., "Insurance - Diversified" could be "Insurance" and "Diversified")
+
+**3.** The 'Dividends Growth...' and 'Performance...' columns:
+
+   - A) Can have missing data represented as "-" instead of proper NA values
+   - B) Could be (separately) condensed into 1 column from 3 (1 Year, 3 Years, and 5 Years) creating a taller table dataset
+
+## Step 3: Tidy and Transform the Data
+
+### 3.1 Clean Column Names and Handle Missing Values
+
+```{r clean-data-using-dplyr}
+# Clean the data using dplyr functions
+data_clean <- data %>%
+  # dplyr::rename() - Rename columns for easier handling
+  rename(
+    Div_Growth_1Y = `Div. Gr. 1Y`,
+    Div_Growth_3Y = `Div. Gr. 3Y`,
+    Div_Growth_5Y = `Div. Gr. 5Y`,
+    Perf_1Y = `Perf Year`,
+    Perf_3Y = `Perf 3Y`,
+    Perf_5Y = `Perf 5Y`
+  ) %>%
+  # dplyr::mutate() with dplyr::across() - Replace "-" with NA (addresses Issue #3A)
+  mutate(across(c(Div_Growth_1Y, Div_Growth_3Y, 		Div_Growth_5Y, Perf_1Y, Perf_3Y, Perf_5Y), 
+  ~na_if(., "-")))  # dplyr::na_if()
+
+glimpse(data_clean)  # dplyr::glimpse()
+```
+
+### 3.2 Separate Industry into Main Category and Sub-Category
+
+```{r separate-industry-2-main-and-sub}
+# tidyr::separate() - Separate Industry column into main category and sub-category (addresses Issue #2)
+data_industry_separated <- data_clean %>%
+  separate(Industry, 
+           into = c("Industry_Main", "Industry_Sub"), 
+           sep = " - ", 
+           fill = "right",
+           remove = FALSE)  # Keep original Industry column
+
+# dplyr::select() - Show examples of separated industries
+data_industry_separated %>%
+  select(Company, Industry, Industry_Main, Industry_Sub) %>%
+  head(15)
+```
+
+### 3.3 Convert Percentages to Numeric Values
+
+```{r convert-percentages-2-numeric-values}
+# Function to convert percentage strings to numeric
+convert_percentage <- function(x) {
+  as.numeric(str_remove(x, "%"))  # stringr::str_remove()
+}
+
+# dplyr::mutate() with dplyr::across() - Apply conversion function
+data_numeric <- data_industry_separated %>%
+  mutate(across(c(Div_Growth_1Y, Div_Growth_3Y, Div_Growth_5Y, Perf_1Y, Perf_3Y, Perf_5Y),
+  convert_percentage))
+
+# Show the converted data
+head(data_numeric, 10)
+```
+
+### 3.4 Pivot to Long Format (Tidy Data)
+
+```{r pivot-2-long-format}
+# tidyr::pivot_longer() - Pivot dividend growth columns (addresses Issue #3B)
+div_growth_long <- data_numeric %>%
+  select(No., Ticker, Company, Index, Sector, Industry,  # dplyr::select()
+         Industry_Main, Industry_Sub,
+         Div_Growth_1Y, Div_Growth_3Y, Div_Growth_5Y) %>%
+  pivot_longer(
+    cols = starts_with("Div_Growth"),  # tidyr helper function
+    names_to = "Period",
+    values_to = "Dividend_Growth_Pct",
+    names_prefix = "Div_Growth_"
+  )
+
+head(div_growth_long, 15)
+```
+
+```{r pivot-performance-columns}
+# tidyr::pivot_longer() - Pivot performance columns (addresses Issue #3B)
+performance_long <- data_numeric %>%
+  select(No., Ticker, Company, Index, Sector, Industry,  # dplyr::select()
+         Industry_Main, Industry_Sub,
+         Perf_1Y, Perf_3Y, Perf_5Y) %>%
+  pivot_longer(
+    cols = starts_with("Perf_"),  # tidyr helper function
+    names_to = "Period",
+    values_to = "Performance_Pct",
+    names_prefix = "Perf_"
+  )
+
+head(performance_long, 15)
+```
+
+### 3.5 Combine Into Single Tidy Dataset
+
+```{r combine-data-2-single-tidy-dataset}
+# dplyr::left_join() - Join dividend and performance data
+tidy_data <- div_growth_long %>%
+  left_join(performance_long, 
+            by = c("No.", "Ticker", "Company", "Index", "Sector", "Industry", "Industry_Main", "Industry_Sub", "Period"))
+
+# dplyr::mutate() with dplyr::case_when() - Standardize period names
+tidy_data <- tidy_data %>%
+  mutate(Period = case_when(
+    Period == "1Y" ~ "1 Year",
+    Period == "3Y" ~ "3 Years",
+    Period == "5Y" ~ "5 Years",
+    TRUE ~ Period
+  ))
+
+# Display tidy data
+glimpse(tidy_data)  # dplyr::glimpse()
+head(tidy_data, 20)
+```
+
+### 3.6 Separate Multiple Index Values
+
+```{r separate-multiple-index-values}
+# tidyr::separate_rows() - Create a version with separated indices (addresses Issue #1)
+tidy_data_separated <- tidy_data %>%
+  separate_rows(Index, sep = ", ")
+
+# dplyr::filter() and dplyr::arrange() - Show companies in multiple indices
+tidy_data_separated %>%
+  filter(Ticker %in% c("AAPL", "ADI", "ADBE")) %>%
+  arrange(Ticker, Period) %>%
+  head(20)
+```
+
+## Step 4: Analysis Examples
+
+### 4.1 Average Dividend Growth by Sector
+
+```{r average-div-growth-by-sector}
+# dplyr functions for aggregation
+sector_div_growth <- tidy_data %>%
+  group_by(Sector, Period) %>%      # dplyr::group_by()
+  summarize(                        # dplyr::summarize()
+    Avg_Div_Growth = mean(Dividend_Growth_Pct, na.rm = TRUE), Count = sum(!is.na(Dividend_Growth_Pct)),
+    .groups = "drop"
+  ) %>%
+  arrange(Period, desc(Avg_Div_Growth))  # dplyr::arrange()
+
+print(sector_div_growth, n = 20)
+```
+
+### 4.2 Top Performers by 5-Year Performance
+
+```{r top-performers-by-5yr-performance}
+# dplyr functions for filtering and sorting
+top_performers <- tidy_data %>%
+  filter(Period == "5 Years") %>%     # dplyr::filter()
+  arrange(desc(Performance_Pct)) %>%  # dplyr::arrange()
+  select(Company, Ticker, Sector, Performance_Pct) %>%  # dplyr::select()
+  head(10)
+
+print(top_performers)
+```
+
+### 4.3 Companies in Multiple Indices
+
+```{r companies-in-multiple-indices}
+# dplyr and stringr functions for analysis
+multi_index_companies <- data_numeric %>%
+  mutate(Index_Count = str_count(Index, ",") + 1) %>%  # dplyr::mutate() with stringr::str_count()
+  filter(Index_Count > 1) %>%      # dplyr::filter()
+  select(Company, Ticker, Index, Index_Count) %>%  # dplyr::select()
+  arrange(desc(Index_Count))       # dplyr::arrange()
+
+print(multi_index_companies)
+```
+
+### 4.4 Analysis by Industry Sub-Category
+
+**Business Context:**
+
+This analysis provides a sector-level performance scorecard for strategic decision-making.
+
+**Why this matters:**
+
+*For investment decisions:*
+
+- Quickly see which industry sectors are thriving
+- Identify which industries to potentially invest in or avoid
+- Compare your portfolio's industries against market trends
+
+*For strategic planning:*
+
+- Understand which sectors are growing fastest
+- Benchmark your company's performance against your industry average
+- Identify emerging opportunities or declining sectors
+
+**The value:** Instead of looking at 500+ individual companies, we get a high-level view of which types of businesses are winning or losing in the market over a 5-year period.
+
+```{r industry-analysis}
+# dplyr functions for grouped analysis
+industry_performance <- tidy_data %>%
+  filter(Period == "5 Years", !is.na(Industry_Main)) %>%  # dplyr::filter()
+  group_by(Industry_Main) %>%                             # dplyr::group_by()
+  summarize(                                              # dplyr::summarize()
+    Avg_Performance = mean(Performance_Pct, na.rm = TRUE),
+    Count = n(),
+    .groups = "drop"
+  ) %>%
+  arrange(desc(Avg_Performance))                          # dplyr::arrange()
+
+print(industry_performance, n = 20)
+```
+
+**Data Scope Note:** This analysis is based on the first 20 alphabetically ordered stocks in the S&P 500 index, representing a sample for demonstration purposes.
+
+**Key Insights from the Analysis:**
+
+Based on the 5-year performance data:
+
+- **Top performing industries** show the strongest growth potential for investors
+- **Industry count** indicates market representation and diversification opportunities
+- **Performance spread** between top and bottom industries reveals market segmentation
+- Companies can benchmark their performance against their industry's average to assess competitive positioning
+
+This sector-level view enables both individual investors and corporate strategists to make data-driven decisions about where to allocate resources and focus growth efforts.
+
+## Summary
+
+The data has been successfully tidied by addressing all three identified issues:
+
+**Issue #1 - Multiple Index Values:**
+
+✓ Separated comma-separated indices into individual rows using **tidyr::separate_rows()**
+
+**Issue #2 - Industry Sub-Categories:**
+
+✓ Separated Industry column into `Industry_Main` and `Industry_Sub` using **tidyr::separate()**
+
+**Issue #3 - Dividends Growth and Performance Columns:**
+
+✓ **Part A**: Converted "-" to proper NA values using **dplyr::mutate()** and **dplyr::na_if()**
+
+✓ **Part B**: Pivoted wide format (3 columns per metric) into long format (1 column per metric + Period column) using **tidyr::pivot_longer()**
+
+**Data Scope and Limitations:**
+
+This analysis uses the first 20 alphabetically ordered stocks from the S&P 500 index. While this represents a limited sample for demonstration purposes, the tidying and transformation techniques applied are scalable to the complete dataset of 500+ companies.
+
+The transformed dataset now enables:
+
+1. **Investment Analysis**: Sector-level performance comparisons for portfolio decisions
+2. **Strategic Planning**: Industry benchmarking and trend identification
+3. **Market Intelligence**: Quick identification of thriving vs. declining sectors
+4. **Data-Driven Decisions**: High-level insights without analyzing 500+ individual companies
+
+The final tidy dataset supports both granular company-level analysis and strategic sector-level insights for business decision-making.
+
+**Key tidyr Functions Used:**
+
+- `pivot_longer()` - Reshape wide to long format
+- `separate()` - Split one column into multiple columns
+- `separate_rows()` - Split comma-separated values into multiple rows
+
+**Key dplyr Functions Used:**
+
+- `mutate()` - Create/modify columns
+- `select()` - Choose specific columns
+- `filter()` - Subset rows based on conditions
+- `arrange()` - Sort data
+- `group_by()` + `summarize()` - Aggregate data
+- `left_join()` - Combine datasets
+- `rename()` - Rename columns
+- `across()` - Apply functions across multiple columns
+- `case_when()` - Multi-condition logic
+
+The final tidy dataset has one observation per row with:
+
+- Company information (ticker, name, sector, industry with sub-categories)
+- Time period (1 Year, 3 Years, 5 Years)
+- Dividend growth percentage
+- Performance percentage
+- Properly separated indices and industry categories
